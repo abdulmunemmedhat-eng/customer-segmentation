@@ -1,110 +1,112 @@
-"""Customer segmentation app.
+"""Customer segmentation demo.
 
 Run with:  streamlit run app.py
 
-Loads Mall_Customers.csv, rebuilds exactly the pipeline from the notebook
-(StandardScaler -> KMeans, k=5), and lets you type a customer in to get their
-segment and the recommended action. It also flags a customer who sits far from
-every segment centre, instead of confidently assigning them to the nearest one.
+KMeans (k=5) on the Mall Customers dataset. You enter a customer, it tells you
+which group they sit closest to, what that group looks like on average, and what
+the usual action for that group is. Group names are generated from each group's
+own averages at start-up, never typed in, so a name cannot contradict the data.
 """
 import os
 
-import numpy as np
 import pandas as pd
 import streamlit as st
-from sklearn.cluster import KMeans
-from sklearn.preprocessing import StandardScaler
 
-FEATS = ["Age", "Annual Income (k$)", "Spending Score (1-100)"]
-K = 5
-SEED = 42
-HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(HERE, "Mall_Customers.csv")
+from segcore import DATA, FEATS, Segments
 
-SEGMENT = {
-    0: ("Older, low income, low spend", "low-cost digital reminders"),
-    1: ("Young, higher spend", "bundles and instalments"),
-    2: ("Premium loyal", "protect: early access, premium support, no discount"),
-    3: ("High income, low spend", "test a targeted win-back offer"),
-    4: ("Older middle", "seasonal mid-tier offer"),
-}
+st.set_page_config(page_title="Customer segmentation", layout="centered")
+
+st.title("Customer segmentation")
+st.caption(
+    "KMeans, k=5, on the Mall Customers dataset. Enter a customer and see which "
+    "group they sit closest to, and what that group usually needs."
+)
+
+if not os.path.exists(DATA):
+    st.error("Data file not found next to app.py: " + DATA)
+    st.stop()
+
+
+def ordinal(n):
+    n = int(n)
+    if 10 <= n % 100 <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return str(n) + suffix
 
 
 @st.cache_resource
-def build_pipeline(path=DATA):
-    df = pd.read_csv(path)
-    scaler = StandardScaler().fit(df[FEATS])
-    model = KMeans(n_clusters=K, n_init=10, random_state=SEED).fit(scaler.transform(df[FEATS]))
-    return df, scaler, model
+def load():
+    return Segments()
 
 
-def _frame(age, income, spending):
-    return pd.DataFrame([[age, income, spending]], columns=FEATS)
+s = load()
 
+st.subheader("Enter a customer")
+c1, c2, c3 = st.columns(3)
+age = c1.number_input("Age", 15, 90, 35)
+income = c2.number_input("Annual income (k$)", 10, 140, 60)
+spending = c3.number_input("Spending score (1-100)", 1, 100, 50)
 
-def distance_flag(scaler, model, age, income, spending):
-    """How far the customer sits from the nearest segment centre, in scaled units."""
-    z = scaler.transform(_frame(age, income, spending))[0]
-    return float(np.min(np.linalg.norm(model.cluster_centers_ - z, axis=1)))
+p = s.predict(age, income, spending)
+row = s.profile.loc[p["segment"]]
 
+st.subheader("Result")
+st.markdown("**Group " + str(p["segment"]) + " — " + str(p["name"]) + "**")
 
-def predict(scaler, model, age, income, spending, far_threshold=2.0):
-    z = scaler.transform(_frame(age, income, spending))
-    seg = int(model.predict(z)[0])
-    dist = distance_flag(scaler, model, age, income, spending)
-    name, action = SEGMENT[seg]
-    return dict(segment=seg, name=name, action=action,
-                distance=round(dist, 2), is_far=dist > far_threshold)
+st.write(
+    "This customer sits closest to the *" + str(p["name"]) + "* group. "
+    "The group's averages are age " + str(int(round(row["avg_age"]))) +
+    ", income " + str(int(round(row["avg_income"]))) + "k" +
+    ", spending " + str(int(round(row["avg_spending"]))) + " out of 100."
+)
 
+pc = p["percentile"]
+st.write(
+    "Their own inputs are age " + str(age) + " (" + ordinal(pc["Age"]) + " percentile of this dataset), "
+    "income " + str(income) + "k (" + ordinal(pc["Annual income"]) + "), "
+    "spending " + str(spending) + " (" + ordinal(pc["Spending score"]) + ")."
+)
 
-def main():
-    st.set_page_config(page_title="Customer Segmentation", page_icon="*", layout="centered")
-    st.title("Customer Segmentation")
-    st.caption("KMeans, k=5, on the Mall Customers dataset. Same pipeline as the notebook.")
+st.write("**Usual action for this group:** " + str(p["action"]))
 
-    if not os.path.exists(DATA):
-        st.error("Data file not found next to app.py: " + DATA)
-        return
+st.caption(
+    "Distance to the group centre: " + str(p["distance"]) + " in scaled units, "
+    "and " + str(p["gap"]) + " to the next closest group."
+)
 
-    df, scaler, model = build_pipeline()
-
-    st.subheader("Enter a customer")
-    c1, c2, c3 = st.columns(3)
-    age = c1.number_input("Age", 15, 90, 35)
-    income = c2.number_input("Annual income (k$)", 10, 140, 60)
-    spending = c3.number_input("Spending score (1-100)", 1, 100, 50)
-
-    result = predict(scaler, model, age, income, spending)
-
-    st.subheader("Result")
-    st.metric("Segment", str(result["segment"]) + " - " + result["name"])
-    st.write("**Recommended action:** " + result["action"])
-    st.write("Distance to the nearest segment centre: **" + str(result["distance"]) + "** (scaled units)")
-
-    if result["is_far"]:
-        st.warning(
-            "This customer is far from every segment centre. The nearest one is a weak fit, "
-            "so treat this as a new or unusual customer rather than as a confident label."
-        )
-    else:
-        st.info("Within the usual distance of a segment centre. Customers between two segments can still be ambiguous.")
-
-    st.divider()
-    st.subheader("The five segments")
-    profile = df.assign(seg=model.labels_).groupby("seg").agg(
-        customers=("Age", "size"),
-        avg_age=("Age", "mean"),
-        avg_income=("Annual Income (k$)", "mean"),
-        avg_spending=("Spending Score (1-100)", "mean"),
-    ).round(1)
-    profile["name"] = [SEGMENT[i][0] for i in profile.index]
-    st.dataframe(profile, use_container_width=True)
-
-    st.caption(
-        "Segments come from the notebook. The action for each segment is a business "
-        "recommendation, not a measured effect."
+if p["far"]:
+    st.warning(
+        "This customer is far from every group centre. The nearest one is a weak fit, "
+        "so treat them as a new or unusual customer rather than as a confident label."
     )
+elif p["ambiguous"]:
+    st.info(
+        "This customer sits between group " + str(p["segment"]) + " and group " +
+        str(p["second"]) + ". Both are plausible, so do not act on the label alone."
+    )
+else:
+    st.success("This customer is a clear fit for this group.")
 
+st.divider()
+st.subheader("The five groups")
+table = s.profile[["customers", "share", "avg_age", "avg_income", "avg_spending", "name"]].copy()
+table.columns = ["customers", "% of base", "avg age", "avg income (k$)", "avg spending", "group name"]
+st.dataframe(table, use_container_width=True)
 
-if __name__ == "__main__":
-    main()
+with st.expander("How to read this"):
+    st.write(
+        "The group name is generated from the group's own average income and spending, "
+        "compared with the median of the whole dataset. It describes the group, not the "
+        "customer: someone can be in a high-spending group and still have a low score."
+    )
+    st.write(
+        "The action for each group is a business proposal, not a measured effect. Testing "
+        "it against a control group is the only way to know whether it works."
+    )
+    st.write(
+        "Mall Customers is a teaching dataset with no transaction history, so this demo "
+        "shows how clustering and the reading of a cluster work. It is not the RFM "
+        "segmentation, which needs real purchase dates and amounts."
+    )

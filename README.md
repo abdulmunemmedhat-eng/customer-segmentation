@@ -116,3 +116,11 @@ The first run reads the Excel file and takes about a minute. It caches the clean
 - One retailer. Around nine in ten rows are from the United Kingdom and the rest are spread thinly, so no non-UK market has enough volume to analyse on its own.
 - The holdout is a single window. A real deployment would re-check it every quarter.
 - Clustering is included for comparison, not as the deliverable. The actions rest on the rule-based segments.
+
+## Live demo
+
+https://abdo-customer-segments.streamlit.app
+
+The app is three files: `app.py` (the Streamlit page), `segcore.py` (the clustering
+and the group naming, with no Streamlit in it) and `test_segcore.py` (the checks:
+`python test_segcore.py`).
