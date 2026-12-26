@@ -91,8 +91,8 @@ else:
 
 st.divider()
 st.subheader("The five groups")
-table = s.profile[["customers", "share", "avg_age", "avg_income", "avg_spending", "name"]].copy()
-table.columns = ["customers", "% of base", "avg age", "avg income (k$)", "avg spending", "group name"]
+table = s.profile[["name", "customers", "share", "avg_age", "avg_income", "avg_spending"]].copy()
+table.columns = ["group name", "customers", "% of base", "avg age", "avg income (k$)", "avg spending"]
 st.dataframe(table, width="stretch")
 
 with st.expander("How to read this"):
